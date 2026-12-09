@@ -8,8 +8,8 @@ The live Figure 1 stack is:
 
 | Series | Version | What it is |
 | --- | --- | --- |
-| ENTSOG pipeline | `legacy_excel_v4` | Extra-EU pipeline imports by source: Russia, Norway, UK, Azerbaijan, Algeria, and Libya (Gela / Greenstream). Same point selection as v3; Norway uses 11.0 kWh/m3, other pipeline sources use the legacy 10.3. |
-| GIE ALSI LNG send-out | `gie_alsi_lng_terminals_v2` | Terminal send-out volumes for the Figure 1 LNG panel. v2 drops Spain's TVB virtual tank. |
+| ENTSOG pipeline | `legacy_excel_v5` | Extra-EU pipeline imports by source: Russia, Norway, UK, Azerbaijan, Algeria, and Libya (Gela / Greenstream). Same as v4 (v3 point selection; Norway 11.0 kWh/m3, others the legacy 10.3) except that it drops the Ukrainian-side exits that duplicate Slovak/Polish entry points in H1 2021. v4 is superseded. |
+| GIE ALSI LNG send-out | `gie_alsi_lng_terminals_v3` | Terminal send-out volumes for the Figure 1 LNG panel. v2 dropped Spain's TVB virtual tank; v3 also drops Great Britain terminals (not EU27). v2 is superseded. |
 | Bloomberg LNG origin | unversioned `bloomberg_lng_monthly` | Monthly cargo origin and region totals. Not a numbered manifest, and not a substitute for ALSI send-out. |
 
 `run_weekly_update` materializes the two manifests into `gas_import_daily`. Bloomberg is a separate monthly build from Excel dumps.
@@ -178,7 +178,7 @@ python3 -m modern_pipeline.scripts.build_legacy_excel_manifest \
   --write
 ```
 
-For the published Figure 1 pipeline manifest, build `legacy_excel_v4`. This
+`legacy_excel_v4` (superseded by v5, below)
 keeps the v3 point selection and UK net-flow logic, but uses the legacy `10.3`
 conversion for non-Norway pipeline sources and `11.0` for Norway, matching the
 Gassco official BCM/TWh convention much more closely:
@@ -194,6 +194,17 @@ python3 -m modern_pipeline.scripts.build_legacy_excel_manifest \
 The derivation command writes the Gassco source rows and implied kWh/m3 ratios
 to `modern_pipeline/snapshots/gassco_norway_converter_derivation.json` and
 `.csv`.
+
+For the published Figure 1 pipeline manifest, build `legacy_excel_v5`. It is v4 plus
+corrections for H1 2021, when ENTSOG reported the same Ukraine-border gas at both
+sides of the border: the Ukrainian-side exits Uzhgorod-1 to 4 are deselected and
+Drozdovichi is valid only to 2020-12-31 (GCP GAZ-SYSTEM/UA TSO replaces it):
+
+```bash
+python3 -m modern_pipeline.scripts.build_legacy_excel_manifest \
+  --version legacy_excel_v5 \
+  --write
+```
 
 ## Compare With Legacy Selection
 
@@ -302,7 +313,7 @@ Write the daily Figure 1-compatible source groups plus total:
 
 ```bash
 python3 -m modern_pipeline.scripts.materialize_gas_import_daily \
-  --manifest-version legacy_excel_v4 \
+  --manifest-version legacy_excel_v5 \
   --delete-existing-window \
   --write
 ```
@@ -315,7 +326,7 @@ on the manifest entries. For `legacy_excel_v4`, Norway uses `11,000,000`
 kWh/MCM and other pipeline source groups use the legacy `10,300,000` kWh/MCM.
 Weekly chart values can be computed from this daily collection.
 
-`legacy_excel_v3` and `legacy_excel_v4` also store UK counterflows so the
+`legacy_excel_v3`, `legacy_excel_v4` and `legacy_excel_v5` also store UK counterflows so the
 collection can support both Eurostat-style gross imports and the legacy Figure 1
 net-flow panel. Use:
 
@@ -340,7 +351,7 @@ The wrapper:
 - fetches recent ENTSOG and GIE raw rows with upserts;
 - uses a default 3-day source-data lag;
 - rebuilds the last 5 complete ISO weeks in `gas_import_daily` using
-  `legacy_excel_v4` and `gie_alsi_lng_terminals_v2`;
+  `legacy_excel_v5` and `gie_alsi_lng_terminals_v3`;
 - materializes only through the latest complete Sunday;
 - purges any already-materialized partial-week rows after that Sunday.
 
@@ -463,7 +474,7 @@ The initial `gie_alsi_lng_terminals_v1` version includes all listed ALSI
 facilities, so comparison with legacy LNG data should be used to decide the v2
 exclusions for virtual, historical, or otherwise duplicate terminal rows.
 
-For the published LNG send-out manifest, build `gie_alsi_lng_terminals_v2`.
+`gie_alsi_lng_terminals_v2` (superseded by v3 below).
 This excludes Spain's TVB virtual balancing LNG tank while preserving the raw
 facility in v1:
 
@@ -476,6 +487,16 @@ python3 -m modern_pipeline.scripts.build_gie_lng_terminal_manifest \
 `gie_alsi_lng_terminals_v2` also stores the LNG GCV conversion from ENTSOG's Gas
 Quality Outlook 2024. The LNG materialiser uses the manifest converter when
 building `valueMcm`.
+
+For the published LNG send-out manifest, build `gie_alsi_lng_terminals_v3`. It is v2
+plus the exclusion of Great Britain terminals (Isle of Grain, South Hook), which are
+not EU27; gas re-exported from Britain is already counted in the UK pipeline series:
+
+```bash
+python3 -m modern_pipeline.scripts.build_gie_lng_terminal_manifest \
+  --version gie_alsi_lng_terminals_v3 \
+  --write
+```
 
 ## Build Bloomberg LNG Origin Monthly Series
 
@@ -588,8 +609,8 @@ legacy Figure 1 country workbook:
 
 ```bash
 python3 -m modern_pipeline.scripts.compare_legacy_country_data \
-  --manifest-version legacy_excel_v4 \
-  --lng-manifest-version gie_alsi_lng_terminals_v2 \
+  --manifest-version legacy_excel_v5 \
+  --lng-manifest-version gie_alsi_lng_terminals_v3 \
   --year 2022 \
   --year 2023 \
   --year 2024
@@ -602,8 +623,8 @@ Generate quick combined Figure 1-style diagnostics:
 
 ```bash
 python3 -m modern_pipeline.scripts.plot_figure1_diagnostic \
-  --manifest-version legacy_excel_v4 \
-  --lng-manifest-version gie_alsi_lng_terminals_v2 \
+  --manifest-version legacy_excel_v5 \
+  --lng-manifest-version gie_alsi_lng_terminals_v3 \
   --from 2022-01-01 \
   --to 2024-12-31
 ```
@@ -612,8 +633,8 @@ Generate annual source totals in million cubic metres:
 
 ```bash
 python3 -m modern_pipeline.scripts.plot_figure1_diagnostic \
-  --manifest-version legacy_excel_v4 \
-  --lng-manifest-version gie_alsi_lng_terminals_v2 \
+  --manifest-version legacy_excel_v5 \
+  --lng-manifest-version gie_alsi_lng_terminals_v3 \
   --from 2016-01-01 \
   --to 2025-12-31 \
   --frequency Y \

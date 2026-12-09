@@ -32,6 +32,12 @@ LNG_V2_EXCLUDED_FACILITY_EICS = {
         "to avoid double-counting individual Spanish terminal send-out"
     ),
 }
+LNG_V3_EXCLUDED_COUNTRIES = {
+    "GB": (
+        "gie_alsi_lng_terminals_v3 excludes Great Britain terminals: not EU27, and gas re-exported to the "
+        "EU is already counted in the UK pipeline series"
+    ),
+}
 REQUEST_TIMEOUT = 30
 MAX_RETRIES = 5
 RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
@@ -236,8 +242,12 @@ def iter_entries(payload: Any, version: str, countries: Optional[Iterable[str]])
 def apply_version_compatibility(entry: Dict[str, Any], version: str) -> Dict[str, Any]:
     entry = dict(entry)
     facility_eic = entry["facilityEic"]
-    if version == "gie_alsi_lng_terminals_v2" and facility_eic in LNG_V2_EXCLUDED_FACILITY_EICS:
-        reason = LNG_V2_EXCLUDED_FACILITY_EICS[facility_eic]
+    reason = None
+    if version in {"gie_alsi_lng_terminals_v2", "gie_alsi_lng_terminals_v3"}:
+        reason = LNG_V2_EXCLUDED_FACILITY_EICS.get(facility_eic)
+    if version == "gie_alsi_lng_terminals_v3":
+        reason = reason or LNG_V3_EXCLUDED_COUNTRIES.get(entry["countryIso2"])
+    if reason:
         entry["selected"] = False
         entry["compatibilityExclusionReason"] = reason
         entry["notes"] = reason
@@ -280,8 +290,9 @@ def build_manifest(args: argparse.Namespace) -> Dict[str, Any]:
             {
                 "basis": "legacy_country_data.xlsx Figure 1 LNG comparison",
                 "excludedFacilityEics": LNG_V2_EXCLUDED_FACILITY_EICS,
+                **({"excludedCountries": LNG_V3_EXCLUDED_COUNTRIES} if args.version == "gie_alsi_lng_terminals_v3" else {}),
             }
-            if args.version == "gie_alsi_lng_terminals_v2"
+            if args.version in {"gie_alsi_lng_terminals_v2", "gie_alsi_lng_terminals_v3"}
             else {}
         ),
         "entries": entries,

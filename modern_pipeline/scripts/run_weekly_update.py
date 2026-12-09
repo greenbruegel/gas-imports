@@ -12,8 +12,8 @@ from typing import List, Optional
 
 from modern_pipeline.db import get_database
 
-DEFAULT_PIPELINE_MANIFEST_VERSION = "legacy_excel_v4"
-DEFAULT_LNG_MANIFEST_VERSION = "gie_alsi_lng_terminals_v2"
+DEFAULT_PIPELINE_MANIFEST_VERSION = "legacy_excel_v5"
+DEFAULT_LNG_MANIFEST_VERSION = "gie_alsi_lng_terminals_v3"
 DEFAULT_OUTPUT_COLLECTION = "gas_import_daily"
 DEFAULT_DATA_LAG_DAYS = 3
 DEFAULT_REBUILD_WEEKS = 5
