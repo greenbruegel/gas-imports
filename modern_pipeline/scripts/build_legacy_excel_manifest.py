@@ -82,6 +82,28 @@ LEGACY_V3_TIME_BOUND_POINT_DIRECTIONS = {
         "notes": "legacy_excel_v3 uses Emden EPT1 Thyssengas from 2021 onward.",
     },
 }
+# legacy_excel_v5: ENTSOG reports the same Ukraine-border gas on both sides in H1 2021. Keep the
+# Slovak/Polish entry points (sk-tso-0001itp-00117, pl-tso-0002itp-10008) and drop the Ukrainian-side exits.
+LEGACY_V5_MIRRORED_POINT_NOTE = "legacy_excel_v5 drops the Ukrainian-side exit that mirrors a Slovak/Polish entry point"
+LEGACY_V5_EXCLUDED_POINT_DIRECTIONS = {
+    **LEGACY_V3_EXCLUDED_POINT_DIRECTIONS,
+    **{
+        point: LEGACY_V5_MIRRORED_POINT_NOTE
+        for point in (
+            "ua-tso-0001itp-00431exit",  # Uzhgorod-1
+            "ua-tso-0001itp-00432exit",  # Uzhgorod-2
+            "ua-tso-0001itp-00433exit",  # Uzhgorod-3
+            "ua-tso-0001itp-00434exit",  # Uzhgorod-4
+        )
+    },
+}
+LEGACY_V5_TIME_BOUND_POINT_DIRECTIONS = {
+    **LEGACY_V3_TIME_BOUND_POINT_DIRECTIONS,
+    "ua-tso-0001itp-00089exit": {  # Drozdovichi, mirrored by GCP GAZ-SYSTEM from 2021
+        "validTo": "2020-12-31",
+        "notes": LEGACY_V5_MIRRORED_POINT_NOTE + "; kept through 2020 for the archive era",
+    },
+}
 LEGACY_V3_UK_NET_FLOW_RULE = {
     "seriesKey": "UK",
     "grossFlowConcept": "gross_import",
@@ -285,7 +307,13 @@ def make_entry(row: pd.Series, ordinal: int) -> Dict[str, Any]:
 
 
 def uses_v3_point_selection(version: str) -> bool:
-    return version in {"legacy_excel_v3", "legacy_excel_v4"}
+    return version in {"legacy_excel_v3", "legacy_excel_v4", "legacy_excel_v5"}
+
+
+def point_rules(version: str) -> tuple:
+    if version == "legacy_excel_v5":
+        return LEGACY_V5_EXCLUDED_POINT_DIRECTIONS, LEGACY_V5_TIME_BOUND_POINT_DIRECTIONS
+    return LEGACY_V3_EXCLUDED_POINT_DIRECTIONS, LEGACY_V3_TIME_BOUND_POINT_DIRECTIONS
 
 
 def apply_version_compatibility(entry: Dict[str, Any], version: str) -> Dict[str, Any]:
@@ -296,17 +324,18 @@ def apply_version_compatibility(entry: Dict[str, Any], version: str) -> Dict[str
         entry["compatibilityExclusionReason"] = LEGACY_V2_EXCLUDED_POINT_DIRECTIONS[point_direction]
         entry["notes"] = LEGACY_V2_EXCLUDED_POINT_DIRECTIONS[point_direction]
     if uses_v3_point_selection(version):
-        if point_direction in LEGACY_V3_EXCLUDED_POINT_DIRECTIONS:
+        excluded_points, time_bound_points = point_rules(version)
+        if point_direction in excluded_points:
             entry["selected"] = False
-            entry["compatibilityExclusionReason"] = LEGACY_V3_EXCLUDED_POINT_DIRECTIONS[point_direction]
-            entry["notes"] = LEGACY_V3_EXCLUDED_POINT_DIRECTIONS[point_direction]
-        time_rule = LEGACY_V3_TIME_BOUND_POINT_DIRECTIONS.get(point_direction)
+            entry["compatibilityExclusionReason"] = excluded_points[point_direction]
+            entry["notes"] = excluded_points[point_direction]
+        time_rule = time_bound_points.get(point_direction)
         if time_rule:
             entry.update({key: value for key, value in time_rule.items() if key != "notes"})
             entry["notes"] = time_rule["notes"]
     if version == "legacy_excel_v3":
         entry = apply_source_gcv_conversion(entry)
-    if version == "legacy_excel_v4":
+    if version in {"legacy_excel_v4", "legacy_excel_v5"}:
         entry = apply_legacy_v4_conversion(entry)
     return entry
 
@@ -344,7 +373,7 @@ def apply_legacy_v4_conversion(entry: Dict[str, Any]) -> Dict[str, Any]:
 def apply_version_conversion(entry: Dict[str, Any], version: str) -> Dict[str, Any]:
     if version == "legacy_excel_v3":
         return apply_source_gcv_conversion(entry)
-    if version == "legacy_excel_v4":
+    if version in {"legacy_excel_v4", "legacy_excel_v5"}:
         return apply_legacy_v4_conversion(entry)
     return entry
 
@@ -448,9 +477,11 @@ def build_manifest(args: argparse.Namespace) -> Dict[str, Any]:
                     "legacy_excel_v3 point selection, UK net-flow handling, and "
                     "compatibility volume conversion: Norway at 11.0 kWh/m3, "
                     "all other pipeline sources at legacy 10.3 kWh/m3."
+                    + (" v5 also drops the Ukrainian-side points that duplicate Slovak/Polish entry points."
+                       if args.version == "legacy_excel_v5" else "")
                 ),
-                "excludedPointDirections": LEGACY_V3_EXCLUDED_POINT_DIRECTIONS,
-                "timeBoundPointDirections": LEGACY_V3_TIME_BOUND_POINT_DIRECTIONS,
+                "excludedPointDirections": point_rules(args.version)[0],
+                "timeBoundPointDirections": point_rules(args.version)[1],
                 "netFlowRules": {"UK": LEGACY_V3_UK_NET_FLOW_RULE},
                 "defaultConverterKwhPerMcm": DEFAULT_CONVERTER_KWH_PER_MCM,
                 "sourceOverrideConverterKwhPerMcm": {
@@ -458,7 +489,7 @@ def build_manifest(args: argparse.Namespace) -> Dict[str, Any]:
                 },
                 "conversionReference": LEGACY_V4_CONVERSION_REFERENCE,
             }
-            if args.version == "legacy_excel_v4"
+            if args.version in {"legacy_excel_v4", "legacy_excel_v5"}
             else {}
         ),
         "entries": sorted(entries, key=lambda item: (item["sourceGroup"], item["pointKey"], item["pointDirection"])),
