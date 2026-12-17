@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -192,7 +193,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--write",
         action="store_true",
-        help="Upsert the spliced regional monthly series into MongoDB.",
+        help="Upsert monthly regions and country volumes without deleting other months.",
     )
     parser.add_argument(
         "--collection",
@@ -424,12 +425,37 @@ def month_datetime(value: object) -> dt.datetime:
     return dt.datetime(stamp.year, stamp.month, stamp.day)
 
 
-def region_mongo_documents(region_wide: pd.DataFrame) -> List[Dict[str, Any]]:
+def region_mongo_documents(region_wide: pd.DataFrame, by_origin: pd.DataFrame) -> List[Dict[str, Any]]:
+    """Preserve Figure 4 regions and expose the underlying country volumes."""
+    origins = {}
+    for row in by_origin.itertuples(index=False):
+        month = month_datetime(row.month)
+        countries = origins.setdefault(month, {})
+        value = float(row.valueMcm)
+        if row.origin in countries:
+            raise ValueError(f"Duplicate origin for {month.date()}: {row.origin}")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"Invalid volume for {month.date()}: {row.origin}")
+        countries[row.origin] = value
+
+
     updated_at = dt.datetime.now(dt.timezone.utc)
     docs: List[Dict[str, Any]] = []
     for record in region_wide.to_dict(orient="records"):
         month = month_datetime(record["month"])
         values = {region: float(record[region]) for region in REGION_COLUMNS}
+        # Legacy regional data has no corresponding country breakdown.
+        countries = None
+        if record["source"] == "bloomberg_terminal":
+            countries = origins.get(month, {})
+            if sum(countries.values()) <= 0:
+                raise ValueError(f"Missing or zero Bloomberg volumes for {month.date()}")
+            totals = dict.fromkeys(REGION_COLUMNS, 0.0)
+            for origin, volume in countries.items():
+                totals[origin_region(origin)] += volume
+            for region, total in totals.items():
+                if not math.isclose(total, values[region], abs_tol=1e-6):
+                    raise ValueError(f"Origin volumes disagree with {region} for {month.date()}")
         docs.append(
             {
                 "month": month,
@@ -439,6 +465,7 @@ def region_mongo_documents(region_wide: pd.DataFrame) -> List[Dict[str, Any]]:
                 "unit": "mcm",
                 "granularity": "month",
                 "values": values,
+                "byOrigin": countries,
                 "totalMcm": float(sum(values.values())),
                 "source": str(record["source"]),
                 "updatedAt": updated_at,
@@ -456,12 +483,10 @@ def ensure_region_indexes(collection_name: str) -> None:
 
 def upsert_region_months(collection_name: str, docs: List[Dict[str, Any]]) -> Dict[str, int]:
     if not docs:
-        return {"matched": 0, "modified": 0, "upserted": 0, "deleted": 0}
+        return {"matched": 0, "modified": 0, "upserted": 0}
 
     ensure_region_indexes(collection_name)
     collection = get_database()[collection_name]
-    months = [doc["month"] for doc in docs]
-    deleted = collection.delete_many({"month": {"$nin": months}}).deleted_count
     operations = [
         UpdateOne({"month": doc["month"]}, {"$set": doc}, upsert=True)
         for doc in docs
@@ -471,7 +496,6 @@ def upsert_region_months(collection_name: str, docs: List[Dict[str, Any]]) -> Di
         "matched": result.matched_count,
         "modified": result.modified_count,
         "upserted": len(result.upserted_ids),
-        "deleted": deleted,
     }
 
 
@@ -590,6 +614,8 @@ def main() -> None:
         "duplicateCellsOverridden": duplicate_rows,
     }
 
+    mongo_docs = region_mongo_documents(region_wide, by_origin)
+    print(f"Validated country breakdowns: {sum(d['byOrigin'] is not None for d in mongo_docs)} months")
     summarize(pairs, by_origin, region_wide, combined, duplicate_rows, legacy_workbook)
     print(f"As of {as_of.isoformat()}: last complete month is {series_end.isoformat()}")
     if args.dry_run:
@@ -623,12 +649,11 @@ def main() -> None:
     print(f"Debug JSON: {metadata_json}")
 
     if args.write:
-        mongo_docs = region_mongo_documents(region_wide)
         result = upsert_region_months(args.collection, mongo_docs)
         print(
             f"\nMongoDB {args.collection}: "
             f"upserted={result['upserted']}, matched={result['matched']}, "
-            f"modified={result['modified']}, deleted={result['deleted']}"
+            f"modified={result['modified']}"
         )
 
 

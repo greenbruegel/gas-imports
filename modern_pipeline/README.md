@@ -544,18 +544,29 @@ Dry-run without writing:
 python3 -m modern_pipeline.scripts.build_bloomberg_lng_monthly --dry-run
 ```
 
-Write the regional months to MongoDB `gas_imports.bloomberg_lng_monthly`
-(one document per month, `values` keyed by region, `totalMcm` in million cubic
-metres):
+Upsert one document per month into `gas_imports.bloomberg_lng_monthly`.
+Months outside the input are preserved. Check the latest input month before
+writing, since newer Bloomberg downloads can revise earlier months.
 
 ```bash
 python3 -m modern_pipeline.scripts.build_bloomberg_lng_monthly --write
 ```
 
-Frontend query:
+Figure 4 uses `values` by region. For Figure 5, `byOrigin` contains monthly
+volumes in mcm by country, including `United States`, `Russia`, `Norway` and
+`Algeria`. Legacy plot months have `byOrigin: null`. Skip unavailable splits.
+The builder checks each regional subtotal and requires a positive monthly total
+even in dry runs.
+
+To estimate LNG send-out by origin, multiply each country's `byOrigin` volume
+by the same month's GIE EU27 send-out divided by `totalMcm`. Sum the resulting
+monthly estimates into complete calendar quarters. Bloomberg measures cargo
+discharges, so these allocations are estimates.
+
+Frontend query
 
 ```js
-db.bloomberg_lng_monthly.find({}, { month: 1, values: 1, totalMcm: 1, _id: 0 }).sort({ month: 1 })
+db.bloomberg_lng_monthly.find({}, { month: 1, values: 1, byOrigin: 1, totalMcm: 1, _id: 0 }).sort({ month: 1 })
 ```
 
 Monthly cron, after replacing the Bloomberg Excel dumps in
